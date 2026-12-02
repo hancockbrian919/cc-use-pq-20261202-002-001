@@ -69,6 +69,31 @@ CREATE TABLE cases (
     closed_at INTEGER
 );
 CREATE INDEX cases_by_enterprise ON cases(enterprise, id);
+CREATE TABLE case_rosters (
+    id INTEGER PRIMARY KEY,
+    case_id TEXT NOT NULL REFERENCES cases(id),
+    version INTEGER NOT NULL CHECK (version >= 1),
+    state TEXT NOT NULL CHECK (state IN ('pending','active','superseded','discarded')),
+    approval_share INTEGER NOT NULL CHECK (approval_share BETWEEN 1 AND 100),
+    created_at INTEGER NOT NULL,
+    activated_at INTEGER,
+    UNIQUE(case_id, version)
+);
+CREATE INDEX case_rosters_by_case ON case_rosters(case_id, version);
+CREATE TABLE case_roster_members (
+    roster INTEGER NOT NULL REFERENCES case_rosters(id),
+    organisation TEXT NOT NULL REFERENCES organisations(id),
+    share INTEGER NOT NULL CHECK (share BETWEEN 1 AND 100),
+    PRIMARY KEY(roster, organisation)
+) WITHOUT ROWID;
+CREATE INDEX roster_members_by_organisation ON case_roster_members(organisation);
+CREATE TABLE case_roster_approvals (
+    roster INTEGER NOT NULL REFERENCES case_rosters(id),
+    organisation TEXT NOT NULL REFERENCES organisations(id),
+    confirmed_by TEXT NOT NULL REFERENCES people(id),
+    confirmed_at INTEGER NOT NULL,
+    PRIMARY KEY(roster, organisation)
+) WITHOUT ROWID;
 CREATE TABLE delegations (
     id TEXT PRIMARY KEY,
     case_id TEXT NOT NULL REFERENCES cases(id),
@@ -86,6 +111,34 @@ CREATE INDEX delegation_by_case ON delegations(case_id, state, expires_at);
 CREATE INDEX delegation_by_agent ON delegations(agent, state, expires_at);
 CREATE UNIQUE INDEX delegation_unclosed ON delegations(case_id, agent)
 WHERE state IN ('offered','active');
+CREATE TABLE mandates (
+    id TEXT PRIMARY KEY,
+    case_id TEXT NOT NULL REFERENCES cases(id),
+    roster INTEGER NOT NULL REFERENCES case_rosters(id),
+    sponsor TEXT NOT NULL REFERENCES people(id),
+    agent TEXT NOT NULL REFERENCES people(id),
+    scopes TEXT NOT NULL,
+    state TEXT NOT NULL CHECK (state IN ('offered','active','revoked')),
+    created_at INTEGER NOT NULL,
+    expires_at INTEGER NOT NULL CHECK (expires_at > created_at),
+    accepted_at INTEGER,
+    revoked_at INTEGER,
+    revoke_reason TEXT
+);
+CREATE INDEX mandate_by_case ON mandates(case_id, state, expires_at);
+CREATE INDEX mandate_by_agent ON mandates(agent, state, expires_at);
+CREATE INDEX mandate_by_roster ON mandates(roster);
+CREATE UNIQUE INDEX mandate_unclosed ON mandates(case_id, agent)
+WHERE state IN ('offered','active');
+CREATE TABLE mandate_consents (
+    mandate TEXT NOT NULL REFERENCES mandates(id),
+    organisation TEXT NOT NULL REFERENCES organisations(id),
+    confirmed_by TEXT NOT NULL REFERENCES people(id),
+    state TEXT NOT NULL CHECK (state IN ('confirmed','withdrawn')),
+    updated_at INTEGER NOT NULL,
+    PRIMARY KEY(mandate, organisation)
+) WITHOUT ROWID;
+CREATE INDEX mandate_consents_by_organisation ON mandate_consents(organisation, state);
 CREATE TABLE handoffs (
     id TEXT PRIMARY KEY,
     request_id TEXT NOT NULL,
@@ -99,6 +152,8 @@ CREATE TABLE handoffs (
     desk_organisation TEXT NOT NULL REFERENCES organisations(id),
     action TEXT NOT NULL,
     delegation TEXT REFERENCES delegations(id),
+    mandate TEXT REFERENCES mandates(id),
+    roster INTEGER REFERENCES case_rosters(id),
     document_digest TEXT NOT NULL,
     secret_digest TEXT NOT NULL UNIQUE,
     state TEXT NOT NULL CHECK (state IN ('issued','consumed','canceled')),
@@ -131,10 +186,19 @@ CREATE TABLE receipts (
     action TEXT NOT NULL,
     document_digest TEXT NOT NULL,
     delegation TEXT REFERENCES delegations(id),
+    mandate TEXT REFERENCES mandates(id),
+    roster INTEGER REFERENCES case_rosters(id),
+    audiences TEXT NOT NULL DEFAULT '[]',
     received_at INTEGER NOT NULL,
     UNIQUE(desk, confirmation_id),
     UNIQUE(case_id, resulting_revision)
 );
+CREATE TABLE receipt_audiences (
+    receipt_sequence INTEGER NOT NULL REFERENCES receipts(sequence),
+    organisation TEXT NOT NULL REFERENCES organisations(id),
+    PRIMARY KEY(receipt_sequence, organisation)
+) WITHOUT ROWID;
+CREATE INDEX receipt_audiences_by_organisation ON receipt_audiences(organisation, receipt_sequence);
 CREATE INDEX receipts_by_enterprise ON receipts(enterprise, sequence);
 CREATE INDEX receipts_by_actor ON receipts(actor, sequence);
 CREATE INDEX receipts_by_desk_org ON receipts(desk_organisation, sequence);

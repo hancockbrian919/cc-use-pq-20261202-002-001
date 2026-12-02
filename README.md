@@ -37,6 +37,16 @@ python3 -m patent_gate serve
 - 同一人可以在原会话内按原请求编号重试签发。请求内容必须相同。若已用、过期或失效，重试只返回状态。窗口在相同经办身份、窗口、确认编号和凭证下重试，会取得同一冻结回执。
 - 回执记录当时的提交主体、经办主体、受理材料与阶段前后版本。企业和窗口机构的负责人或审计员按各自机构边界查看，代理员和窗口经办人只能查看本人形成的回执。机构的审计可见范围也按事发时的业务参与机构固定。
 
+## 共同申请与联合委托
+
+- 案件可由主办企业发起共同申请名单。名单含各参与企业及其份额（合计 100%）与委托所需赞成份额（1 至 100），版本化登记。新名单处于征询中时，当前各参与企业的负责人用各自的已核验会话逐一确认，全部确认后才生效并取代上一版本；主办方也可在生效前撤回征询。同一案件同时只允许一份征询中的名单。
+- 联合委托由主办企业发起，面向一个实名代理员并明确办理范围与到期时间。邀请对名单内各企业可见。代理员接受后仍不可使用，须名单内企业负责人按本企业份额表态，未撤回赞成份额达到名单登记的赞成份额时委托才可用。同一家企业换负责人不增加票数，后一次表态只覆盖本企业原票；代理员身份不能代表任何企业投票。任何成员可随时撤回本企业的委托同意，也可重新赞成。
+- 单家申请案件继续使用原单家授权规则。名单生效后的案件不再受理单家授权，旧单家授权或旧联合委托均不得用于新签发；只有主办企业负责人可不携带委托直接办理，其他参与方通过联合委托表决。
+- 名单切换会终止上一名单下仍在途的联合委托，但退出企业的份额不会补算到新成员的票上。已签发的凭证在原有效期内、且在原签发名单下仍保有足够未撤回同意时照常兑现：退出本身不等于撤回同意；退出企业仍可撤回或恢复自己对尚未兑现的原委托的同意，撤回使赞成份额不足时凭证无法受理。已被窗口确认的凭证，事后再撤回同意，用原确认号仍取回同一张冻结回执。
+- 回执的可见机构在签发时按当时名单冻结：原申请企业保留参与期间形成的全部回执，新加入企业只能看到加入后的受理记录，退出企业保留退出前的回执。凭证、案件工作清单和审计事件的可见范围同样按事发时的参与机构固定。
+- 案件与企业工作清单通过 `joint` 区块区分状态：`roster_pending`（名单征询中）、`soliciting`（联合委托征询或赞成不足）、`active_mandate`（已有可用委托）、`legacy_only`（当前无可用委托，但上一名单的在途凭证仍可办理）、`no_mandate`（无委托且无在途旧凭证），并列出仍可兑现的旧凭证编号。
+
+
 ## HTTP 接口
 
 请求和响应使用 UTF-8 JSON。会话凭据通过 `Authorization` 请求头的 Bearer 方式提供。身份成功结果位于 `data`，拒绝位于 `error` 并包含稳定错误代码与说明。需要正文的操作统一使用 POST 和 `application/json`。
@@ -55,7 +65,12 @@ python3 -m patent_gate serve
 | POST `/v1/cases/{案件}/delegations` | `id`、`agent`、`scopes`、`expires_at` |
 | GET `/v1/cases/{案件}/delegations`，`/v1/delegations/inbox` | 查看案件授权或待确认邀请，待确认支持 `after`、`limit` |
 | POST `/v1/delegations/{授权}/accept`，`/v1/delegations/{授权}/revoke` | 确认用空对象，撤销需传 `reason` |
-| POST `/v1/handoffs` | `request_id`、`case_id`、`desk`、`revision`，受托人另传 `delegation` |
+| POST `/v1/cases/{案件}/rosters`，GET `/v1/cases/{案件}/rosters` | 发起共同申请名单，或查看各版本名单 |
+| POST `/v1/cases/{案件}/rosters/{版本}/confirm`，`/discard` | 参与企业确认名单，或主办方撤回征询 |
+| POST `/v1/cases/{案件}/mandates`，GET `/v1/cases/{案件}/mandates` | 发起联合委托，或查看案件联合委托 |
+| GET `/v1/mandates/inbox` | 代理员待接受的联合委托，支持 `after`、`limit` |
+| POST `/v1/mandates/{委托}/accept`，`/consent`，`/withdraw` | 代理员接受、企业赞成或撤回（撤回需 `reason`） |
+| POST `/v1/handoffs` | `request_id`、`case_id`、`desk`、`revision`，受托人另传 `delegation` 或联合 `mandate` |
 | GET `/v1/handoffs/{凭证}`，POST `/v1/handoffs/{凭证}/cancel` | 查询或主动取消，取消使用空对象 |
 | POST `/v1/desks/{窗口}/receive` | `confirmation_id`、`handoff_token` |
 | GET `/v1/receipts`，GET `/v1/receipts/{回执编号}` | 可见回执支持 `after`、`limit`、`case` 和 `action` |

@@ -144,3 +144,45 @@ class WireContract(Scenario):
         desk_client.run(command(clerk_path, "signout"))
         self.assertFalse(clerk_path.exists())
         self.error("authentication_required", self.service.you, clerk.token, {})
+
+    def test_joint_roster_mandate_and_handoff_flow_over_http(self):
+        host = self.connect_as("factory-owner")
+        partner = self.connect_as("partner-owner")
+        agent = self.connect_as("agency-agent")
+        clerk = self.connect_as("center-clerk")
+        self.case(host.token, "case-joint-wire")
+        proposal = self.client.call("POST", "/v1/cases/case-joint-wire/rosters", session=host, data={
+            "members": [
+                {"organisation": "sample-factory", "share": 60},
+                {"organisation": "partner-factory", "share": 40},
+            ],
+            "approval_share": 51,
+        })
+        self.assertEqual(proposal["state"], "pending")
+        for member in (host, partner):
+            active = self.client.call(
+                "POST", f"/v1/cases/case-joint-wire/rosters/{proposal['version']}/confirm",
+                session=member, data={},
+            )
+        self.assertEqual(active["state"], "active")
+        offered = self.client.call("POST", "/v1/cases/case-joint-wire/mandates", session=host, data={
+            "id": "wire-mandate", "agent": "agency-agent", "scopes": ["precheck"],
+            "expires_at": self.clock() + 900,
+        })
+        self.client.call("POST", "/v1/mandates/wire-mandate/accept", session=agent, data={})
+        for member in (host, partner):
+            self.client.call("POST", "/v1/mandates/wire-mandate/consent", session=member, data={})
+        mandate_view = self.client.call("GET", "/v1/cases/case-joint-wire/mandates", session=host)[0]
+        self.assertTrue(mandate_view["usable"])
+        ticket = self.client.call("POST", "/v1/handoffs", session=agent, data={
+            "request_id": "request-wire-joint", "case_id": "case-joint-wire", "revision": 1,
+            "desk": "file-window", "mandate": "wire-mandate",
+        })
+        self.assertEqual(ticket["roster"], active["id"])
+        receipt = self.client.call("POST", "/v1/desks/file-window/receive", session=clerk, data={
+            "confirmation_id": "confirm-wire-joint", "handoff_token": ticket["handoff_token"],
+        })
+        self.assertIn("partner-factory", receipt["audiences"])
+        case_view = self.client.call("GET", "/v1/cases/case-joint-wire", session=partner)
+        self.assertEqual(case_view["joint"]["delegation_status"], "active_mandate")
+        self.assertTrue(self.service.inspect()["audit"]["valid"])

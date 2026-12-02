@@ -3,8 +3,17 @@
 from dataclasses import asdict
 import time
 
-from . import audit, cases, delegations, evidence, handoffs, identity, receipts, registry, worklists
-from .contracts import MAX_TIMESTAMP, Problem, exact_object, identifier, integer, missing, unauthorized
+from . import (
+    audit, cases, delegations, evidence, handoffs, identity, mandates,
+    receipts, registry, rosters, worklists,
+)
+from .contracts import MAX_TIMESTAMP, Problem, exact_object, identifier, integer, missing, reject, unauthorized
+
+
+def _path_integer(value):
+    if not isinstance(value, str) or not value.isdigit():
+        reject("invalid_number", "名单版本应为正整数")
+    return integer(int(value), "名单版本", low=1, high=2**63 - 1)
 
 
 class Service:
@@ -99,7 +108,10 @@ class Service:
             case = cases.get_case(cx, identifier(case_id, "案件"))
             if not delegations.case_visible(cx, now, actor, case):
                 missing("案件")
-            return cases.describe(case)
+            result = cases.describe(case)
+            if actor.role in {"controller", "auditor"}:
+                result["joint"] = worklists.joint_status(cx, now, case)
+            return result
 
         return self.authenticated(token, operation)
 
@@ -146,6 +158,73 @@ class Service:
         limit = integer(query.get("limit", 40), "页大小", low=1, high=100)
         return self.authenticated(
             token, lambda cx, now, actor: delegations.inbox(cx, now, actor, after, limit),
+        )
+
+    def propose_roster(self, token, case_id, data):
+        return self.authenticated(
+            token, lambda cx, now, actor: rosters.propose(cx, now, actor, case_id, data), write=True,
+        )
+
+    def confirm_roster(self, token, case_id, version, data):
+        exact_object(data)
+        version = version if isinstance(version, int) else _path_integer(version)
+        return self.authenticated(
+            token, lambda cx, now, actor: rosters.confirm(cx, now, actor, case_id, version), write=True,
+        )
+
+    def discard_roster(self, token, case_id, version, data):
+        exact_object(data)
+        version = version if isinstance(version, int) else _path_integer(version)
+        return self.authenticated(
+            token, lambda cx, now, actor: rosters.discard(cx, now, actor, case_id, version), write=True,
+        )
+
+    def roster_versions(self, token, case_id, query):
+        exact_object(query)
+        return self.authenticated(
+            token, lambda cx, now, actor: rosters.listing(cx, now, actor, case_id),
+        )
+
+    def offer_mandate(self, token, case_id, data):
+        return self.authenticated(
+            token, lambda cx, now, actor: mandates.offer(cx, now, actor, case_id, data), write=True,
+        )
+
+    def accept_mandate(self, token, mandate_id, data):
+        exact_object(data)
+        return self.authenticated(
+            token, lambda cx, now, actor: mandates.accept(cx, now, actor, mandate_id), write=True,
+        )
+
+    def consent_mandate(self, token, mandate_id, data):
+        exact_object(data)
+        return self.authenticated(
+            token, lambda cx, now, actor: mandates.consent(cx, now, actor, mandate_id), write=True,
+        )
+
+    def withdraw_mandate_consent(self, token, mandate_id, data):
+        return self.authenticated(
+            token, lambda cx, now, actor: mandates.withdraw(cx, now, actor, mandate_id, data),
+            write=True,
+        )
+
+    def mandates_for_case(self, token, case_id, query):
+        exact_object(query)
+
+        def operation(cx, now, actor):
+            case = cases.get_case(cx, identifier(case_id, "案件"))
+            if not delegations.case_visible(cx, now, actor, case):
+                missing("案件")
+            return mandates.case_mandates(cx, now, actor, case)
+
+        return self.authenticated(token, operation)
+
+    def mandate_inbox(self, token, query):
+        exact_object(query, optional=("after", "limit"))
+        after = identifier(query["after"], "游标") if "after" in query else ""
+        limit = integer(query.get("limit", 40), "页大小", low=1, high=100)
+        return self.authenticated(
+            token, lambda cx, now, actor: mandates.inbox(cx, now, actor, after, limit),
         )
 
     def issue(self, token, data):
@@ -201,7 +280,7 @@ class Service:
         return self.unwrap_authentication(result)
 
     def enterprise_cases(self, token, query):
-        return self.authenticated(token, lambda cx, now, actor: worklists.enterprise_cases(cx, actor, query))
+        return self.authenticated(token, lambda cx, now, actor: worklists.enterprise_cases(cx, now, actor, query))
 
     def agency_cases(self, token, query):
         return self.authenticated(token, lambda cx, now, actor: worklists.agency_cases(cx, now, actor, query))

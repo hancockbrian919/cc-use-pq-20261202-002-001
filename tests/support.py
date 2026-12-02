@@ -38,11 +38,20 @@ class Scenario(unittest.TestCase):
         seed.initialize()
         roster, cls.passwords = demo.local_fixture()
         roster["organisations"].append({"id": "different-factory", "label": "另一工厂", "kind": "enterprise"})
+        roster["organisations"].extend([
+            {"id": "partner-factory", "label": "合作工厂", "kind": "enterprise"},
+            {"id": "junior-factory", "label": "新加入工厂", "kind": "enterprise"},
+            {"id": "leaving-factory", "label": "退出工厂", "kind": "enterprise"},
+        ])
         for principal, company, role in (
             ("another-owner", "different-factory", "controller"),
             ("another-agent", "sample-agency", "agent"),
             ("another-clerk", "sample-center", "clerk"),
             ("center-audit", "sample-center", "auditor"),
+            ("partner-owner", "partner-factory", "controller"),
+            ("partner-audit", "partner-factory", "auditor"),
+            ("junior-owner", "junior-factory", "controller"),
+            ("leaving-owner", "leaving-factory", "controller"),
         ):
             cls.passwords[principal] = secrets.token_urlsafe(20)
             roster["people"].append({
@@ -113,6 +122,31 @@ class Scenario(unittest.TestCase):
         return self.service.redeem(clerk, desk, {
             "handoff_token": ticket["handoff_token"], "confirmation_id": confirmation,
         })
+
+    def propose_roster(self, host, members, approval_share, *, case="case-alpha"):
+        return self.service.propose_roster(host, case, {
+            "members": [{"organisation": org, "share": share} for org, share in members],
+            "approval_share": approval_share,
+        })
+
+    def activate_roster(self, host, members, approval_share, confirmer_tokens, *, case="case-alpha"):
+        proposal = self.propose_roster(host, members, approval_share, case=case)
+        for token in confirmer_tokens:
+            result = self.service.confirm_roster(token, case, proposal["version"], {})
+        self.assertEqual(result["state"], "active")
+        return result
+
+    def mandate(self, host, members_tokens, agent, *, case="case-alpha", mandate="mandate-primary",
+                scopes=("precheck",), seconds=1800, consent=True):
+        offered = self.service.offer_mandate(host, case, {
+            "id": mandate, "agent": "agency-agent", "scopes": list(scopes),
+            "expires_at": self.clock() + seconds,
+        })
+        accepted = self.service.accept_mandate(agent, mandate, {})
+        if consent:
+            for token in members_tokens:
+                self.service.consent_mandate(token, mandate, {})
+        return self.service.mandates_for_case(host, case, {})[-1]
 
     def error(self, code, call, *args, **kwargs):
         with self.assertRaises(Problem) as error:

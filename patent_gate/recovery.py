@@ -127,6 +127,10 @@ def freeze_restored_authority(staged, now):
                WHERE state IN ('offered','active')""", (now,),
         )
         connection.execute(
+            """UPDATE mandates SET state = 'revoked', revoked_at = ?, revoke_reason = '快照恢复'
+               WHERE state IN ('offered','active')""", (now,),
+        )
+        connection.execute(
             """UPDATE handoffs SET state = 'canceled', changed_at = ?, cancel_reason = 'recovery'
                WHERE state = 'issued'""", (now,),
         )

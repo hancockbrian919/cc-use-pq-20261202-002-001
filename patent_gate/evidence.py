@@ -66,11 +66,13 @@ def export(cx, now, key, actor, data):
 
 
 def verify_sequence(row, last, org, criteria):
-    exact_object(row, required=receipts.PUBLIC_FIELDS)
+    exact_object(row, required=(*receipts.PUBLIC_FIELDS, "audiences"))
     sequence = integer(row["sequence"], "回执编号", low=1, high=2**63 - 1)
     received_at = integer(row["received_at"], "受理时间")
-    if org not in (row["enterprise"], row["desk_organisation"]):
+    if org not in row["audiences"]:
         reject("invalid_evidence", "回执不属于包的机构范围")
+    if not isinstance(row["audiences"], list) or any(not isinstance(item, str) for item in row["audiences"]):
+        reject("invalid_evidence", "回执可见机构列表不合法")
     if not criteria["start"] <= received_at < criteria["end"]:
         reject("invalid_evidence", "回执时间不在包的导出范围内")
     if ("case" in criteria and row["case_id"] != criteria["case"]) or (

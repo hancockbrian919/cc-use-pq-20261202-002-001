@@ -2,10 +2,14 @@
 
 import json
 
-from . import audit, cases, identity
+from . import audit, cases, identity, rosters
 from .contracts import conflict, denied, end_after, exact_object, identifier, label, missing, scopes, stable_json
 
 MAXIMUM_TTL = 30 * 86_400
+
+
+def joint_case(cx, case_id):
+    return rosters.active_roster(cx, case_id) is not None
 
 
 def load(cx, delegation_id):
@@ -40,6 +44,8 @@ def offer(cx, now, actor, case_id, data):
     cases.owner(cx, actor, case)
     identity.require_recent_proof(cx, actor, now)
     cases.editable(case, case["revision"])
+    if joint_case(cx, case_id):
+        conflict("joint_case_requires_mandate", "共同申请案件须使用联合委托，不再受理单家授权")
     delegation_id = identifier(data["id"], "授权")
     recipient = identity.get_person(cx, identifier(data["agent"], "代理员"))
     permitted = scopes(data["scopes"])
@@ -116,7 +122,7 @@ def valid(row, now):
     )
 
 
-def authorise(cx, now, actor, case, action, delegation_id):
+def authorise(cx, now, actor, case, action, delegation_id, *, for_new_issue=True):
     if actor.role == "controller" and actor.organisation == case["enterprise"]:
         if delegation_id is not None:
             conflict("unexpected_delegation", "负责人直接办理不应携带代理授权")
@@ -127,11 +133,14 @@ def authorise(cx, now, actor, case, action, delegation_id):
     if (row["case_id"] != case["id"] or row["agent"] != actor.person
             or not valid(row, now) or action not in json.loads(row["scopes"])):
         denied("代理授权无效或未覆盖当前办理方式")
+    if for_new_issue and joint_case(cx, case["id"]):
+        # 名单切换后，旧委托不得用于新签发；已签发凭证仍按原名单规则兑现。
+        conflict("delegation_superseded", "共同申请名单生效后，旧委托不得用于新签发")
     return row
 
 
 def case_visible(cx, now, actor, case):
-    if actor.organisation == case["enterprise"] and actor.role in {"controller", "auditor"}:
+    if rosters.case_visible_to(cx, case, actor):
         return True
     if actor.role != "agent":
         return False
@@ -139,8 +148,11 @@ def case_visible(cx, now, actor, case):
         """SELECT id FROM delegations WHERE case_id = ? AND agent = ?
            AND state = 'active' AND expires_at > ?""",
         (case["id"], actor.person, now),
-    ).fetchone()
-    return bool(row and valid(load(cx, row["id"]), now))
+    ).fetchall()
+    if any(valid(load(cx, item["id"]), now) for item in row):
+        return True
+    from . import mandates
+    return mandates.case_visible(cx, now, actor, case)
 
 
 def visible(cx, now, actor, case_id):
